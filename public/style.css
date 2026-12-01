@@ -751,3 +751,16 @@ body:not(.avec-dock) .toast { bottom: calc(74px + env(safe-area-inset-bottom)); 
 .revue-utilises { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; font-size: .92rem; }
 .revue-actions { margin-top: 24px; justify-content: flex-end; position: sticky; bottom: 0; background: var(--surface); padding: 12px 0; border-top: 1px solid var(--filet-fort); }
 .revue-resume { margin: 12px 0 0; padding: .6rem .8rem; border-radius: 8px; font-size: 1rem; }
+
+/* Recette « version de cette semaine » (plat.remplacements) : lisible en noir et blanc, barré + gras. */
+.encadre.adaptation { color: var(--texte, inherit); border-color: var(--attention); background: var(--attention-fond); }
+.encadre.adaptation ul { margin: 4px 0; padding-left: 1.2rem; }
+.encadre.adaptation li { margin: 2px 0; }
+.adapt-note { color: var(--discret); font-size: .95em; }
+.adapt-rappel { margin: 6px 0 0; font-size: .9rem; }
+.adapt-signe { font-weight: 800; }
+.cuisine del { text-decoration: line-through; text-decoration-thickness: 2px; opacity: .75; }
+.cuisine .nouveau { font-weight: 800; }
+.cuisine li.ajout { font-weight: 600; }
+.plat-note.adapte { color: inherit; }
+@media print { .cuisine del { opacity: 1; } }

@@ -258,6 +258,28 @@ produit ; préfère un plat relié à une fiche, ou une échéance `a_consommer`
 `numero` = la pastille `{N}` de ta fiche semaine (même numérotation que les courses). `plat.ref` = la
 fiche (`null` pour un plat sans fiche, ex. poulet du rôtisseur : il n'aura alors ni macros ni lien
 avec les stocks). `convives` : une clé par personne présente, valeur = lieu (`m`, `bc`, `bf`, `c`).
+**Ingrédients remplacés, retirés ou ajoutés** (depuis le 2026-12-01) : `plat.remplacements`, jamais en prose
+dans `note`. Le site les montre dans la recette ouverte depuis ce repas : encadré « Version de cette semaine »,
+ingrédient d'origine barré et remplaçant à côté dans la liste des ingrédients (quand une seule ligne le cite).
+Ouverte depuis la recherche ou les choix, la recette reste celle de la fiche.
+
+```json
+"plat": { "ref": "07_Simplissime_Veggie/Quiche_Potiron_Gorgonzola", "nom": "Quiche", "note": "4 parts (non testé).",
+  "remplacements": [
+    { "de": "gorgonzola", "par": "Fourme d'Ambert", "note": "cuire 35 min à 180 °C" },
+    { "de": "potiron", "par": "carottes râpées pré-cuites", "qte": "400 g" },
+    { "de": "graines de courge", "par": null },
+    { "de": null, "par": "salade verte au service", "qte": "150 g" } ] }
+```
+
+- `de` : l'`item` du frontmatter de la fiche (comparé sans accents ni casse). Absent des ingrédients de la fiche →
+  avertissement ; `publier_site.py` le refuse avant l'envoi.
+- `par: null` = ingrédient retiré ; `de: null` = ajout ; l'un des deux est obligatoire (sinon refus).
+- `qte` (texte) : la quantité réelle. Absente, le site reprend celle de la fiche ; `""` = n'afficher aucune quantité.
+- `note` (texte) : précision courte (cuisson, « ou … »).
+- Le reste du lendemain (même `numero`, même `ref`) affiche la version du repas qui porte les remplacements.
+- `note` du plat : le contexte seulement (qui mange, parts, « non testé », variante si le Drive passe).
+
 Midi qui mange le reste du dîner de la veille : ajoute `"reste_de": "<id du dîner>"` dans `plat`
 (ex. `"reste_de": "mar29-s"`). Le site affiche « ↺ reste du dîner de la veille » sur le midi et
 « cuisiner aussi pour le midi du lendemain » sur le dîner.

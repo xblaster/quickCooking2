@@ -1,5 +1,6 @@
 // Interface de Quick Cooking : routes par ancre (#/semaine, #/courses, #/choisir, #/recettes).
 import { ETIQUETTES, libelleEtiquette, libelleVerdict, LONGUEUR_COMMENTAIRE, VERDICTS } from "./avis.js";
+import { encadreAdaptation, lignesAdaptation, ligneUnique, remplacementsDuPlat, resumeLigne } from "./adaptations.js";
 import { rendreMarkdown } from "./markdown.js";
 import { appareilsConnus, chercher, CRITERES_VIDES } from "./recherche.js";
 import { alertesRecette, articlesAConsommer, evaluerPeriode, indexRecettes, macrosParJour, pire, repasAvantEcheance, resteVeille, revuePeriode, usageStocks } from "./regles.js";
@@ -413,6 +414,8 @@ function vueSemaine() {
           const notes = [
             r.plat?.reste_de ? `<p class="plat-note reste">Reste du dîner de la veille</p>` : "",
             p.repas.some((m) => m.plat?.reste_de === r.id) ? `<p class="plat-note reste">Cuisiner aussi pour le midi du lendemain</p>` : "",
+            rec && r.plat?.remplacements?.length && !r.plat?.reste_de
+              ? `<p class="plat-note adapte">Recette adaptée : ${esc(lignesAdaptation(rec, remplacementsDuPlat(p, r.numero, rec.ref)).map(resumeLigne).join(" · "))}</p>` : "",
             r.plat?.note ? `<p class="plat-note">${esc(r.plat.note)}</p>` : "",
             r.plat?.portion && r.plat.portion !== 1 ? `<p class="plat-note">Portion ${r.plat.portion < 1 ? "légère" : "copieuse"}</p>` : "",
             rec ? `<p class="plat-meta">${boutonFiche(rec.ref, "Ouvrir la recette", r.numero)}${chiffres(rec, r.plat?.portion ?? 1)}</p>` : "",
@@ -889,6 +892,32 @@ function decouperFiche(md) {
   };
 }
 
+// Dans la liste d'ingrédients de la fiche, barre l'ingrédient remplacé et écrit le nouveau à côté. Au mieux : une
+// ligne n'est touchée que si elle est la seule à citer l'ingrédient ; l'encadré « Version de cette semaine » fait foi.
+function marquerIngredients(racine, lignes) {
+  if (!racine || !lignes.length) return;
+  const titre = [...racine.querySelectorAll("h3, h4, h5, h6")].find((h) => /ingr[ée]dient/i.test(h.textContent));
+  if (!titre) return;
+  const blocs = [];
+  for (let el = titre.nextElementSibling; el && !/^H[1-6]$/.test(el.tagName); el = el.nextElementSibling) blocs.push(el);
+  const items = blocs.flatMap((b) => [...b.querySelectorAll(":scope > li, tbody > tr, table tbody > tr")]);
+  if (!items.length) return;
+  const textes = items.map((x) => x.textContent);
+  for (const l of lignes) {
+    if (l.type === "ajoute") {
+      const liste = blocs.find((b) => b.tagName === "UL");
+      if (liste) liste.insertAdjacentHTML("beforeend", `<li class="ajout"><span class="adapt-signe">+</span> <b>${esc(l.apres)}</b></li>`);
+      continue;
+    }
+    const i = ligneUnique(textes, l.de);
+    if (i < 0) continue;
+    const cible = items[i].tagName === "TR" ? items[i].querySelector("td") : items[i];
+    if (!cible || cible.querySelector("del")) continue;
+    cible.innerHTML = `<del>${cible.innerHTML}</del> ${l.type === "retire" ? "<b>sans</b>" : `<b class="nouveau">→ ${esc(l.apres)}</b>`}`;
+    items[i].classList.add("adapte");
+  }
+}
+
 // Garder l'écran allumé pendant qu'on cuisine (Screen Wake Lock, si le navigateur le permet).
 let verrouEcran = null;
 async function basculerEveil(bouton) {
@@ -915,6 +944,8 @@ function ouvrirFiche(ref, numero = null) {
   const m = r.macros || {};
   const src = r.source || {};
   const { cuisine, autres } = r.contenu_md ? decouperFiche(r.contenu_md) : { cuisine: "", autres: "" };
+  // Ouverte depuis un repas de la semaine (numéro) : version de cette semaine ; ailleurs, la fiche d'origine.
+  const adaptation = lignesAdaptation(r, remplacementsDuPlat(periodeCourante(), numero, ref));
   const ingredients = !r.contenu_md && r.ingredients?.length
     ? `<h3>Ingrédients</h3><ul>${r.ingredients.map((i) => `<li>${esc([i.qte, i.unite, i.item].filter((x) => x != null && x !== "").join(" "))}</li>`).join("")}</ul>`
     : "";
@@ -926,7 +957,7 @@ function ouvrirFiche(ref, numero = null) {
       ${chiffres(r)}
     </div>
     ${r.avis_note ? `<p class="note">${esc(r.avis_note)}</p>` : ""}
-    <div class="cuisine markdown">${cuisine ? rendreMarkdown(cuisine) : ingredients || `<p class="discret">Pas d'ingrédients ni d'étapes dans cette fiche.</p>`}</div>
+    <div class="cuisine markdown">${encadreAdaptation(adaptation)}${cuisine ? rendreMarkdown(cuisine) : ingredients || `<p class="discret">Pas d'ingrédients ni d'étapes dans cette fiche.</p>`}</div>
     <details class="fiche-plus"><summary>Infos, macros et reste de la fiche</summary>
     <p class="source">${src.url ? `<a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.libelle || src.url)}</a>` : esc(src.libelle ?? "")}</p>
     <p>${badges(r)}</p>
@@ -944,6 +975,7 @@ function ouvrirFiche(ref, numero = null) {
     ${autres ? `<div class="markdown">${rendreMarkdown(autres)}</div>` : ""}
     <p class="discret petit chemin-fiche">Fiche d'origine : ${esc(r.ref)}</p>
     </details>`;
+  marquerIngredients($("#fiche-corps .cuisine"), adaptation);
   const d = $("#fiche");
   if (!d.open) d.showModal();
   d.querySelector(".fenetre-corps").scrollTop = 0;
