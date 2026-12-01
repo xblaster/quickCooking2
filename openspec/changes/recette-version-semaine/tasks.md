@@ -16,4 +16,4 @@
 
 - [x] 3.1 Image `xblaster/quick-cooking:20261201-d013ae5` construite, testée en conteneur local (Edge sans fenêtre : 3 recettes, lignes barrées en liste et en tableau, fiche d origine sans numéro), poussée
 - [x] 3.2 Tag dans `deploy/k8s/deployment.yaml` et l'IaC du repo infra, `--dry-run=server`, déploiement
-- [x] 3.3 Déployé le 2026-12-01, S49 envoyée (10 repas adaptés relus dans le PVC) ; rendu en production non relu (auth par passkey)
+- [x] 3.3 Déployé le 2026-12-01 (`20261201-d013ae5` puis `20261201-1f90214` : rappel avant les étapes, noms visibles, « Déroulé » dans la partie cuisine), S49 envoyée (10 repas adaptés relus dans le PVC) ; rendu en production non relu (auth par passkey)
