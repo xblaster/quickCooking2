@@ -30,7 +30,7 @@ spec:
       containers:
         - name: quick-cooking
           # Tag daté AAAAMMJJ-<sha7> poussé par la CI. JAMAIS :latest.
-          image: xblaster/quick-cooking:20261123-de0509c@sha256:22e9d45cac6e39d74b7ddd12ac30a4fcdf162f7019f7926eda66cc9c6ed31fe0
+          image: xblaster/quick-cooking:20261201-d013ae5@sha256:088b6d00f82471c4247f4c994e71f429bd7faad32cddeea9b41c4fb39062501e
           ports:
             - name: http
               containerPort: 80
