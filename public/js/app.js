@@ -902,7 +902,7 @@ function marquerIngredients(racine, lignes) {
   for (let el = titre.nextElementSibling; el && !/^H[1-6]$/.test(el.tagName); el = el.nextElementSibling) blocs.push(el);
   const items = blocs.flatMap((b) => [...b.querySelectorAll(":scope > li, tbody > tr, table tbody > tr")]);
   if (!items.length) return;
-  const textes = items.map((x) => x.textContent);
+  const textes = items.map((x) => (x.children.length && x.tagName === "TR" ? [...x.children].map((c) => c.textContent).join(" ") : x.textContent));
   for (const l of lignes) {
     if (l.type === "ajoute") {
       const liste = blocs.find((b) => b.tagName === "UL");

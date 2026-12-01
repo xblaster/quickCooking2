@@ -2,14 +2,17 @@
 // courante (plat.remplacements, voir docs/donnees-entree-batch-cooking.md §3.4). Fonctions pures, testées sous Node.
 import { esc, normaliser } from "./outils.js";
 
-const UNITES = { cas: "c. à soupe", cac: "c. à café", piece: "", pieces: "" };
+const UNITES = { cas: "c. à soupe", cac: "c. à café", pieces: "piece" };
+const FRACTIONS = { 0.25: "¼", 0.5: "½", 0.75: "¾" };
 const ABREGEES = /^(g|kg|mg|ml|cl|dl|l|c\. à .*)$/i;
 /** Quantité de la fiche en clair : « 4 c. à soupe », « 2 branches », « 400 g ». */
 function quantite(i) {
   if (!i || i.qte == null || i.qte === "") return "";
   let u = UNITES[normaliser(i.unite)] ?? i.unite ?? "";
+  if (normaliser(u) === "piece") u = "pièce";
   if (u && Number(i.qte) > 1 && !ABREGEES.test(u) && !/s$/.test(u)) u += "s";
-  return [i.qte, u].filter((x) => x !== "").join(" ");
+  const q = FRACTIONS[Number(i.qte)] ?? String(i.qte).replace(".", ",");
+  return [q, u].filter((x) => x !== "").join(" ");
 }
 
 /** Ingrédient de la fiche cité par `de` (comparaison sans accents ni casse). */

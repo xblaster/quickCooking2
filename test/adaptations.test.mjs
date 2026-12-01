@@ -83,4 +83,7 @@ test("quantités : pluriel des unités en mots, qte vide = sans quantité", () =
   assert.equal(l[0].apres, "herbes sèches");
   assert.equal(l[1].apres, "persil 4 brins");
   assert.equal(l[2].apres, "bouillon 25 cl");
+  const p = lignesAdaptation({ ingredients: [{ item: "celeri rave", qte: 0.25, unite: "piece" }, { item: "courgette", qte: 2, unite: "piece" }, { item: "sel", qte: 1.5, unite: "g" }] },
+    [{ de: "celeri rave", par: "céleri" }, { de: "courgette", par: null }, { de: "sel", par: "x" }]);
+  assert.deepEqual(p.map((x) => x.avant), ["celeri rave ¼ pièce", "courgette 2 pièces", "sel 1,5 g"]);
 });
