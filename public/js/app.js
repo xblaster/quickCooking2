@@ -1,6 +1,6 @@
 // Interface de Quick Cooking : routes par ancre (#/semaine, #/courses, #/choisir, #/recettes).
 import { ETIQUETTES, libelleEtiquette, libelleVerdict, LONGUEUR_COMMENTAIRE, VERDICTS } from "./avis.js";
-import { encadreAdaptation, lignesAdaptation, ligneUnique, remplacementsDuPlat, resumeLigne } from "./adaptations.js";
+import { encadreAdaptation, lignesAdaptation, ligneUnique, rappelEtapes, remplacementsDuPlat, resumeLigne } from "./adaptations.js";
 import { rendreMarkdown } from "./markdown.js";
 import { appareilsConnus, chercher, CRITERES_VIDES } from "./recherche.js";
 import { alertesRecette, articlesAConsommer, evaluerPeriode, indexRecettes, macrosParJour, pire, repasAvantEcheance, resteVeille, revuePeriode, usageStocks } from "./regles.js";
@@ -855,7 +855,8 @@ function ouvrirTiroir(repasId) {
 
 // ---------- Fiche recette ----------
 // La fiche en mode cuisine : ingrédients et étapes d'abord, en grand ; le reste replié.
-const CUISINE = /ingr[ée]dient|instruction|[ée]tape|pr[ée]paration|recette|montage|cuisson/i;
+// « Déroulé » : titre des étapes des fiches « On mange quoi ce soir ? » (sinon repliées sous « Infos »).
+const CUISINE = /ingr[ée]dient|instruction|[ée]tape|pr[ée]paration|recette|montage|cuisson|d[ée]roul/i;
 
 function decouperFiche(md) {
   const lignes = String(md || "").replace(/\r/g, "").split("\n")
@@ -894,16 +895,22 @@ function decouperFiche(md) {
 
 // Dans la liste d'ingrédients de la fiche, barre l'ingrédient remplacé et écrit le nouveau à côté. Au mieux : une
 // ligne n'est touchée que si elle est la seule à citer l'ingrédient ; l'encadré « Version de cette semaine » fait foi.
+// Puis pose l'encadré en tête et le rappel avant les étapes, avec le nom visible de chaque ingrédient.
 function marquerIngredients(racine, lignes) {
   if (!racine || !lignes.length) return;
+  const libelles = [];
+  const poser = (apresBloc) => {
+    racine.insertAdjacentHTML("afterbegin", encadreAdaptation(lignes, libelles));
+    if (apresBloc) apresBloc.insertAdjacentHTML("afterend", rappelEtapes(lignes, libelles));
+  };
   const titre = [...racine.querySelectorAll("h3, h4, h5, h6")].find((h) => /ingr[ée]dient/i.test(h.textContent));
-  if (!titre) return;
+  if (!titre) return poser(null);
   const blocs = [];
   for (let el = titre.nextElementSibling; el && !/^H[1-6]$/.test(el.tagName); el = el.nextElementSibling) blocs.push(el);
   const items = blocs.flatMap((b) => [...b.querySelectorAll(":scope > li, tbody > tr, table tbody > tr")]);
-  if (!items.length) return;
+  if (!items.length) return poser(blocs.at(-1) ?? titre);
   const textes = items.map((x) => (x.children.length && x.tagName === "TR" ? [...x.children].map((c) => c.textContent).join(" ") : x.textContent));
-  for (const l of lignes) {
+  for (const [k, l] of lignes.entries()) {
     if (l.type === "ajoute") {
       const liste = blocs.find((b) => b.tagName === "UL");
       if (liste) liste.insertAdjacentHTML("beforeend", `<li class="ajout"><span class="adapt-signe">+</span> <b>${esc(l.apres)}</b></li>`);
@@ -913,9 +920,11 @@ function marquerIngredients(racine, lignes) {
     if (i < 0) continue;
     const cible = items[i].tagName === "TR" ? items[i].querySelector("td") : items[i];
     if (!cible || cible.querySelector("del")) continue;
+    libelles[k] = ((items[i].tagName === "TR" ? cible : cible.querySelector("strong"))?.textContent || "").replace(/\s*:\s*$/, "").trim() || null;
     cible.innerHTML = `<del>${cible.innerHTML}</del> ${l.type === "retire" ? "<b>sans</b>" : `<b class="nouveau">→ ${esc(l.apres)}</b>`}`;
     items[i].classList.add("adapte");
   }
+  poser(blocs.at(-1));
 }
 
 // Garder l'écran allumé pendant qu'on cuisine (Screen Wake Lock, si le navigateur le permet).
@@ -957,7 +966,7 @@ function ouvrirFiche(ref, numero = null) {
       ${chiffres(r)}
     </div>
     ${r.avis_note ? `<p class="note">${esc(r.avis_note)}</p>` : ""}
-    <div class="cuisine markdown">${encadreAdaptation(adaptation)}${cuisine ? rendreMarkdown(cuisine) : ingredients || `<p class="discret">Pas d'ingrédients ni d'étapes dans cette fiche.</p>`}</div>
+    <div class="cuisine markdown">${cuisine ? rendreMarkdown(cuisine) : ingredients || `<p class="discret">Pas d'ingrédients ni d'étapes dans cette fiche.</p>`}</div>
     <details class="fiche-plus"><summary>Infos, macros et reste de la fiche</summary>
     <p class="source">${src.url ? `<a href="${esc(src.url)}" target="_blank" rel="noopener noreferrer">${esc(src.libelle || src.url)}</a>` : esc(src.libelle ?? "")}</p>
     <p>${badges(r)}</p>

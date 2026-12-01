@@ -764,3 +764,4 @@ body:not(.avec-dock) .toast { bottom: calc(74px + env(safe-area-inset-bottom)); 
 .cuisine li.ajout { font-weight: 600; }
 .plat-note.adapte { color: inherit; }
 @media print { .cuisine del { opacity: 1; } }
+.adapt-etapes { margin: 10px 0 4px; padding: 8px 12px; border-left: 4px solid var(--attention); background: var(--attention-fond); }

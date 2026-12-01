@@ -87,3 +87,13 @@ test("quantités : pluriel des unités en mots, qte vide = sans quantité", () =
     [{ de: "celeri rave", par: "céleri" }, { de: "courgette", par: null }, { de: "sel", par: "x" }]);
   assert.deepEqual(p.map((x) => x.avant), ["celeri rave ¼ pièce", "courgette 2 pièces", "sel 1,5 g"]);
 });
+
+test("libellés visibles et rappel des étapes", async () => {
+  const { rappelEtapes } = await import("../public/js/adaptations.js");
+  const l = lignesAdaptation(quiche, R);
+  const h = encadreAdaptation(l, ["Gorgonzola AOP"]);
+  assert.ok(h.includes("<del>Gorgonzola AOP 150 g</del>"));
+  const r = rappelEtapes(l, [null, "Potiron"]);
+  assert.ok(r.includes("Potiron → carottes râpées pré-cuites 400 g") && r.includes("sans graines de courge") && !r.includes("omelette"));
+  assert.equal(rappelEtapes([]), "");
+});

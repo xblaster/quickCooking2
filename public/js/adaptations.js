@@ -40,6 +40,7 @@ export function lignesAdaptation(recette, remplacements) {
     return {
       type,
       de: x.de ?? null,
+      qteOrig,
       avant: x.de ? [x.de, qteOrig].filter(Boolean).join(" ") : "",
       apres: x.par ? [x.par, qte].filter(Boolean).join(" ") : "",
       note: x.note ?? "",
@@ -50,10 +51,14 @@ export function lignesAdaptation(recette, remplacements) {
 /** Résumé d'une ligne pour le menu : « gorgonzola → Fourme d'Ambert », « sans échalote », « + champignons ». */
 export const resumeLigne = (l) => (l.type === "ajoute" ? `+ ${l.apres}` : l.type === "retire" ? `sans ${l.de}` : `${l.de} → ${l.apres}`);
 
-/** Encadré en tête de la partie cuisine (HTML échappé). */
-export function encadreAdaptation(lignes) {
+/** Nom affiché de l'ingrédient d'origine : libellé de la fiche trouvé dans la liste (libelles[i]), sinon l'item. */
+const avantAffiche = (l, libelle) => (libelle ? [libelle, l.qteOrig].filter(Boolean).join(" ") : l.avant);
+
+/** Encadré en tête de la partie cuisine (HTML échappé). `libelles[i]` : nom visible de la ligne i dans la fiche. */
+export function encadreAdaptation(lignes, libelles = []) {
   if (!lignes.length) return "";
-  const li = lignes.map((l) => {
+  const li = lignes.map((l0, i) => {
+    const l = { ...l0, avant: avantAffiche(l0, libelles[i]) };
     const note = l.note ? ` <span class="adapt-note">(${esc(l.note)})</span>` : "";
     if (l.type === "ajoute") return `<li><span class="adapt-signe">+</span> <b>${esc(l.apres)}</b>${note}</li>`;
     if (l.type === "retire") return `<li><del>${esc(l.avant)}</del> <b>sans</b>${note}</li>`;
@@ -61,7 +66,16 @@ export function encadreAdaptation(lignes) {
   });
   return `<aside class="encadre adaptation" aria-label="Version de cette semaine"><strong class="encadre-titre">Version de cette semaine</strong>
     <ul>${li.join("")}</ul>
-    <p class="adapt-rappel">Dans la fiche ci-dessous, les ingrédients barrés sont remplacés. Dans les étapes, lis la même chose à leur place.</p></aside>`;
+    <p class="adapt-rappel">Dans la fiche ci-dessous, les ingrédients barrés sont remplacés.</p></aside>`;
+}
+
+/** Rappel posé juste avant les étapes, qui citent encore les ingrédients du livre (noms seuls, sans les ajouts). */
+export function rappelEtapes(lignes, libelles = []) {
+  const items = lignes.flatMap((l, i) => {
+    const nom = libelles[i] || l.de;
+    return l.type === "remplace" ? [`${nom} → ${l.apres}`] : l.type === "retire" ? [`sans ${nom}`] : [];
+  });
+  return items.length ? `<p class="adapt-etapes"><b>Dans les étapes :</b> ${esc(items.join(" · "))}</p>` : "";
 }
 
 /** Mots à chercher dans le texte visible pour retrouver la ligne de l'ingrédient (du plus précis au plus large). */
