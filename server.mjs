@@ -8,7 +8,9 @@ import { gzipSync } from "node:zlib";
 import { avertissementsExport, ETIQUETTES, ID_RE, refsIntrouvables, SECTIONS, validerAvis, validerExport, validerMajPeriode, validerMajRepas, VERDICTS } from "./lib/contrat.mjs";
 import { indexRecettes, resteVeille } from "./public/js/regles.js";
 import { changerStatut, identifier, lister, MODE, peutUtiliser, renommer, STATUTS } from "./lib/appareils.mjs";
-import { DATA_DIR, ecrireExport, lireAvis, lireChoix, lireCourses, lireExport, modifierAvis, modifierChoix, modifierCourses, modifierExport } from "./lib/stockage.mjs";
+import { creerCourses } from "./lib/courses.mjs";
+import { creerMachine, traiterSignalement } from "./lib/machine.mjs";
+import { DATA_DIR, ecrireExport, lireAvis, lireChoix, lireCourses, lireExport, lireSignalements, modifierAvis, modifierChoix, modifierCourses, modifierExport, modifierSignalements } from "./lib/stockage.mjs";
 
 const argPort = process.argv.indexOf("--port");
 const PORT = Number(argPort > 0 ? process.argv[argPort + 1] : process.env.PORT || 80);
@@ -19,6 +21,11 @@ const IMPORT_TOKEN = process.env.IMPORT_TOKEN || "";
 const SITE_ORIGIN = (process.env.SITE_ORIGIN || "https://quick-cooking.lo2k.net").replace(/\/+$/, "");
 const LIMITE_EXPORT = 20 * 1024 * 1024;
 const LIMITE_CHOIX = 16 * 1024;
+// Port machine : robot du Drive (ROBOT_TOKEN) et passerelle api.lo2k.net (API_TOKEN). Il ne lit JAMAIS X-Auth-*, et
+// IMPORT_TOKEN n'y ouvre rien. Sans jeton, le port reste fermé.
+const PORT_MACHINE = Number(process.env.PORT_MACHINE || 8081);
+const ROBOT_TOKEN = process.env.ROBOT_TOKEN || "";
+const API_TOKEN = process.env.API_TOKEN || "";
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -88,6 +95,31 @@ function estAdmin(req) {
   return Boolean(IMPORT_TOKEN) && type === "Bearer" && Boolean(jeton) && egal(jeton, IMPORT_TOKEN);
 }
 
+/** Écrit le choix d'un repas de la période à venir. `marque` : { appareil, via? }, qui a écrit. Renvoie { statut, corps }. */
+async function ecrireRepas(p, donnees, repasId, corps, marque) {
+  const def = p.repas.find((r) => r.id === repasId);
+  if (!def) return { statut: 404, corps: { erreur: "Repas inconnu." } };
+  if (p.statut === "close") return { statut: 409, corps: { erreur: "Les choix sont clos pour cette période." } };
+  const index = indexRecettes(donnees.recettes);
+  let erreur = null;
+  const choix = await modifierChoix(p, donnees.genere_le, (c) => {
+    const ctx = { periode: p, plats: c.repas, index, foyer: donnees.foyer, preferences: donnees.preferences };
+    // Reste du dîner de la veille : la recette est celle de la veille, calculée ici.
+    if (corps?.origine === "reste" && corps.ref !== null) {
+      const rv = resteVeille(def, ctx);
+      if (!rv?.possible) return (erreur = rv?.raison ?? "Ce midi ne peut pas reprendre le dîner de la veille."), false;
+      Object.assign(corps, { ref: rv.ref, de: rv.de });
+    }
+    const v = validerMajRepas(corps, def, new Set(index.keys()));
+    if (v.erreur) return (erreur = v.erreur), false;
+    // Écrit par une machine (jeton) : aucun appareil, marque « via » ; une écriture du site remplace l'entrée entière.
+    c.repas[def.id] = { ...v.valeur, ...marque, le: new Date().toISOString() };
+    c.export_genere_le = donnees.genere_le;
+    suivreRestes(c, ctx);
+  });
+  return erreur ? { statut: 400, corps: { erreur } } : { statut: 200, corps: choix };
+}
+
 /** Les midis « reste de la veille » suivent le dîner de la veille ; s'il n'est plus possible, le choix est annulé. */
 function suivreRestes(c, ctx) {
   for (const r of ctx.periode.repas) {
@@ -102,12 +134,17 @@ function suivreRestes(c, ctx) {
   }
 }
 
-/** Identifiants des cases de la liste de courses de la période courante. */
-function idsCourses(periode) {
+/** Lignes de courses de la période courante, par identifiant. */
+function lignesCourses(periode) {
   const c = periode?.courses;
-  if (!c) return new Set();
-  return new Set([...(c.a_verifier || []).map((a) => a.id), ...(c.passages || []).flatMap((x) => x.sections.flatMap((s) => s.articles.map((a) => a.id)))]);
+  const l = c ? [...(c.a_verifier || []), ...(c.passages || []).flatMap((x) => x.sections.flatMap((s) => s.articles))] : [];
+  return new Map(l.map((a) => [a.id, a]));
 }
+
+const courses = creerCourses({ lignes: async () => {
+  const p = (await lireExport()).donnees.periode_courante;
+  return { periode: p?.id ?? null, lignes: lignesCourses(p) };
+} });
 
 let gzipCache = { texte: null, gz: null, etag: null };
 async function servirDonnees(req, res) {
@@ -150,6 +187,13 @@ async function api(req, res, url) {
   if (m[0] === "export") {
     if (!IMPORT_TOKEN) return json(res, 403, { erreur: "Envoi désactivé : IMPORT_TOKEN non configuré." });
     if (!estAdmin(req)) return json(res, 401, { erreur: "Jeton invalide." });
+    // Ce que la famille a ajouté ou signalé, à reprendre par « batch cooking »
+    if (m.length === 2 && m[1] === "liste" && req.method === "GET") return json(res, 200, await courses.lire());
+    if (m.length === 2 && m[1] === "signalements" && req.method === "GET") return json(res, 200, await lireSignalements());
+    if (m.length === 3 && m[1] === "signalements" && req.method === "PUT") {
+      const corps = await lireCorps(req, LIMITE_CHOIX);
+      return json(res, 200, await modifierSignalements((x) => traiterSignalement(x, m[2], corps)));
+    }
     const reponse = (e) => ({ ok: true, genere_le: e.genere_le, recettes: e.recettes.length, avertissements: avertissementsExport(e) });
 
     // Export complet
@@ -256,7 +300,7 @@ async function api(req, res, url) {
     if (m.length === 2 && req.method === "GET") return json(res, 200, await lireCourses(periode.id));
     if (m.length === 2 && req.method === "DELETE") return json(res, 200, await modifierCourses(periode.id, (c) => (c.coches = {})));
     if (m.length === 3 && req.method === "PUT") {
-      if (!idsCourses(periode).has(m[2])) return json(res, 404, { erreur: "Ligne de courses inconnue." });
+      if (!lignesCourses(periode).has(m[2])) return json(res, 404, { erreur: "Ligne de courses inconnue." });
       const corps = await lireCorps(req, LIMITE_CHOIX);
       if (typeof corps?.coche !== "boolean") return json(res, 400, { erreur: "coche : true ou false." });
       const par = qui?.personne ?? null; // la personne vient de l'identité, jamais du corps
@@ -265,6 +309,13 @@ async function api(req, res, url) {
         else delete c.coches[m[2]];
       }));
     }
+  }
+
+  // ---------- Liste libre et file d'attente du Drive (hors période, partagées) ----------
+  if (["drive", "liste"].includes(m[0]) && !machine) {
+    const corps = req.method === "GET" ? null : await lireCorps(req, LIMITE_CHOIX);
+    const r = await courses.traiter(req.method, m, corps, { par: qui.personne });
+    return json(res, r ? 200 : 404, r ?? { erreur: "Route inconnue." });
   }
 
   // ---------- Avis sur les plats de la période courante ----------
@@ -323,28 +374,9 @@ async function api(req, res, url) {
     }
 
     if (m.length === 4 && m[2] === "repas" && req.method === "PUT") {
-      const def = p.repas.find((r) => r.id === m[3]);
-      if (!def) return json(res, 404, { erreur: "Repas inconnu." });
-      if (p.statut === "close") return json(res, 409, { erreur: "Les choix sont clos pour cette période." });
-      const index = indexRecettes(exp.donnees.recettes);
-      const corps = await lireCorps(req, LIMITE_CHOIX);
-      let erreur = null;
-      const choix = await modifierChoix(p, genereLe, (c) => {
-        const ctx = { periode: p, plats: c.repas, index, foyer: exp.donnees.foyer, preferences: exp.donnees.preferences };
-        // Reste du dîner de la veille : la recette est celle de la veille, calculée ici.
-        if (corps?.origine === "reste" && corps.ref !== null) {
-          const rv = resteVeille(def, ctx);
-          if (!rv?.possible) return (erreur = rv?.raison ?? "Ce midi ne peut pas reprendre le dîner de la veille."), false;
-          Object.assign(corps, { ref: rv.ref, de: rv.de });
-        }
-        const v = validerMajRepas(corps, def, new Set(index.keys()));
-        if (v.erreur) return (erreur = v.erreur), false;
-        // Écrit par la machine (jeton) : aucun appareil, marque « via » ; une écriture du site remplace l'entrée entière.
-        c.repas[def.id] = { ...v.valeur, appareil: machine ? null : appareil?.id ?? null, ...(machine ? { via: "batch-cooking" } : {}), le: new Date().toISOString() };
-        c.export_genere_le = genereLe;
-        suivreRestes(c, ctx);
-      });
-      return erreur ? json(res, 400, { erreur }) : json(res, 200, choix);
+      const { statut, corps } = await ecrireRepas(p, exp.donnees, m[3], await lireCorps(req, LIMITE_CHOIX),
+        { appareil: machine ? null : appareil?.id ?? null, ...(machine ? { via: "batch-cooking" } : {}) });
+      return json(res, statut, corps);
     }
   }
   return json(res, 404, { erreur: "Route inconnue." });
@@ -397,7 +429,7 @@ const serveur = http.createServer(async (req, res) => {
     if (url.pathname.startsWith("/api/")) return await api(req, res, url);
     return await statique(req, res, url);
   } catch (e) {
-    console.error(e);
+    if (!e.statut) console.error(e);
     if (!res.headersSent) json(res, e.statut || 500, { erreur: e.statut ? e.message : "Erreur interne." });
   }
 });
@@ -408,4 +440,21 @@ serveur.listen(PORT, "0.0.0.0", async () => {
     ` — appareils : ${MODE} — identité : en-têtes X-Auth-* d'auth.lo2k.net${IMPORT_TOKEN ? " — administration active" : ""}`);
 });
 
-for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => serveur.close(() => process.exit(0)));
+let machine = null;
+if (ROBOT_TOKEN || API_TOKEN) {
+  const traiter = creerMachine({ jetonRobot: ROBOT_TOKEN, jetonApi: API_TOKEN, courses, ecrireRepas });
+  machine = http.createServer(async (req, res) => {
+    try {
+      const url = new URL(req.url, "http://local");
+      if (url.pathname === "/healthz") return envoyer(res, 200, "ok", { "Content-Type": "text/plain" });
+      const { statut, corps } = await traiter(req, url, () => lireCorps(req, LIMITE_CHOIX));
+      return json(res, statut, corps);
+    } catch (e) {
+      if (!e.statut) console.error(e);
+      if (!res.headersSent) json(res, e.statut || 500, { erreur: e.statut ? e.message : "Erreur interne." });
+    }
+  });
+  machine.listen(PORT_MACHINE, "0.0.0.0", () => console.log(`Port machine :${PORT_MACHINE}${ROBOT_TOKEN ? " — robot du Drive" : ""}${API_TOKEN ? " — api.lo2k.net" : ""}`));
+}
+
+for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => { machine?.close(); serveur.close(() => process.exit(0)); });

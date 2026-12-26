@@ -22,3 +22,16 @@ spec:
       ports:
         - port: 80
           protocol: TCP
+        - port: 8081
+          protocol: TCP
+    # Passerelle api.lo2k.net : port machine seulement. Sur le port 80, elle pourrait forger X-Auth-*.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: api
+          podSelector:
+            matchLabels:
+              app: api
+      ports:
+        - port: 8081
+          protocol: TCP

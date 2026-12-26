@@ -33,3 +33,11 @@ spec:
                 name: quick-cooking-service
                 port:
                   number: 80
+          # Robot du Drive (NAS pac, ROBOT_TOKEN) : port machine, qui ne connaît ni X-Auth-* ni IMPORT_TOKEN.
+          - path: /api/robot/
+            pathType: Prefix
+            backend:
+              service:
+                name: quick-cooking-service
+                port:
+                  number: 8081

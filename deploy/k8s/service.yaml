@@ -14,3 +14,8 @@ spec:
       port: 80
       targetPort: http
       protocol: TCP
+    # Robot du Drive et passerelle api.lo2k.net (jetons). L'Ingress n'expose que /api/robot/.
+    - name: machine
+      port: 8081
+      targetPort: machine
+      protocol: TCP

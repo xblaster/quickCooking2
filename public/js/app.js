@@ -1,6 +1,7 @@
 // Interface de Quick Cooking : routes par ancre (#/semaine, #/courses, #/choisir, #/recettes).
 import { ETIQUETTES, libelleEtiquette, libelleVerdict, LONGUEUR_COMMENTAIRE, VERDICTS } from "./avis.js";
 import { encadreAdaptation, lignesAdaptation, ligneUnique, rappelEtapes, remplacementsDuPlat, resumeLigne } from "./adaptations.js";
+import { blocDrive, boutonDrive, enMouvement, panneauDrive, sectionListe } from "./drive.js";
 import { rendreMarkdown } from "./markdown.js";
 import { appareilsConnus, chercher, CRITERES_VIDES } from "./recherche.js";
 import { alertesRecette, articlesAConsommer, evaluerPeriode, indexRecettes, macrosParJour, pire, repasAvantEcheance, resteVeille, revuePeriode, usageStocks } from "./regles.js";
@@ -23,6 +24,9 @@ const etat = {
   courses: null, // cases cochées (partagées, sur le serveur)
   coursesRangees: new Set(), // ids des lignes rangées dans « Déjà cochées » (propre à l'appareil)
   coursesRangeesPeriode: null,
+  drive: null, // { articles, robot, demandes } : liste libre et file d'attente du Drive (partagées)
+  driveOuvert: null, // clé de la ligne dont le détail du Drive est déplié
+  brouillons: {}, // saisies en cours de la page Courses, gardées d'un rafraîchissement à l'autre
   appareil: null, // { id, nom, statut, mode, autorise }
   session: null, // { personne, admin } : identité posée par auth.lo2k.net
   avis: null, // avis de la famille sur la période courante (format quick-cooking/avis)
@@ -454,7 +458,8 @@ function enregistrerCoursesRangees(rangees) {
 
 async function chargerCourses() {
   const p = periodeCourante();
-  etat.courses = p?.courses ? await api(`/api/courses/${encodeURIComponent(p.id)}`) : null;
+  // Le Drive est un confort : s'il ne répond pas, la liste du menu s'affiche quand même.
+  [etat.courses, etat.drive] = await Promise.all([p?.courses ? api(`/api/courses/${encodeURIComponent(p.id)}`) : null, api("/api/drive").catch(() => null)]);
   chargerCoursesRangees(p?.id);
 }
 
@@ -524,9 +529,33 @@ function nomsPlats(numeros) {
   return html ? `<span class="pour">${html}</span>` : "";
 }
 
+/** Réaffiche la page Courses sans perdre l'endroit où se trouve le clavier. */
+function rafraichirCourses() {
+  if (etat.route !== "courses") return;
+  const f = document.activeElement?.dataset?.f;
+  rafraichir();
+  if (f) document.querySelector(`[data-f="${CSS.escape(f)}"]`)?.focus({ preventScroll: true });
+}
+
+/** Écrit dans la liste libre ou la file du Drive ; le serveur rend l'état complet. */
+async function agirDrive(chemin, methode, corps, dit = null) {
+  try {
+    etat.drive = await api(chemin, { method: methode, body: JSON.stringify(corps ?? {}) });
+    if (dit) toast(dit);
+    return true;
+  } catch (e) {
+    toast(`Non enregistré : ${e.message}`, "interdit");
+    return false;
+  } finally {
+    rafraichirCourses();
+  }
+}
+const gesteDrive = (cle, geste, corps, dit) => agirDrive(`/api/drive/${encodeURIComponent(cle)}/${geste}`, "POST", corps, dit);
+
 function vueCourses() {
   const p = periodeCourante();
-  if (!p?.courses) return `<p class="vide">Pas de liste de courses pour la période en cours.</p>`;
+  const libre = etat.drive ? blocDrive(etat.drive) + sectionListe(etat.drive, { ouvert: etat.driveOuvert, brouillons: etat.brouillons, nomDe }) : "";
+  if (!p?.courses) return `<header class="tete-page"><h1 tabindex="-1">Courses</h1><p class="discret">Pas de liste du menu pour la période en cours.</p></header>${libre}`;
   if (etat.coursesRangeesPeriode !== p.id) chargerCoursesRangees(p.id);
 
   const c = p.courses;
@@ -539,20 +568,24 @@ function vueCourses() {
     return info?.par ? ` <span class="coche-par" title="Coché par ${esc(nomDe(info.par))}">${esc(info.par)}</span>` : "";
   };
   const caseA = (id, contenu) => `<label class="case"><input type="checkbox" data-action="cocher" data-id="${esc(id)}" ${faits.has(id) ? "checked" : ""}><span>${contenu}${qui(id)}</span></label>`;
+  const ligneLi = (a) => {
+    const cle = `m:${p.id}:${a.id}`;
+    const d = etat.drive && { demande: etat.drive.demandes[cle], cle, libelle: a.libelle, ouvert: etat.driveOuvert === cle, brouillons: etat.brouillons };
+    return `<li class="ligne-drive">${caseA(a.id, ligneCourse(a))}${d ? boutonDrive(d) + panneauDrive(d) : ""}</li>`;
+  };
   const ligneCourse = (a) => `${a.quantite ? `<span class="qte">${esc(a.quantite)}</span> ` : ""}<b>${esc(a.libelle)}</b>${nomsPlats(a.pour)}${a.sinon ? `<br><span class="discret">Sinon : ${esc(a.sinon)}</span>` : ""}${a.note ? `<br><span class="discret">${esc(a.note)}</span>` : ""}`;
 
   return `<header class="tete-page"><h1 tabindex="-1">Courses</h1><p class="discret">${esc(p.titre)} · <span class="resume-courses">${resumeCourses(p, { brut: true })}</span></p>${c.note ? `<p class="note">${esc(c.note)}</p>` : ""}
       <p class="discret">Les cases cochées sont partagées avec toute la famille. Les numéros renvoient aux plats de la semaine.</p>
       <div class="courses-actions">${aRanger ? `<button type="button" class="bouton secondaire" data-action="ranger-cochees">Mettre les cochées en bas</button>` : ""}</div></header>
-    ${reparti.a_verifier?.length ? `<section class="courses-bloc"><h2>À vérifier à la maison</h2><ul class="liste-cases">${reparti.a_verifier.map((a) =>
-      `<li>${caseA(a.id, ligneCourse(a))}</li>`).join("")}</ul></section>` : ""}
+    ${libre}
+    ${reparti.a_verifier?.length ? `<section class="courses-bloc"><h2>À vérifier à la maison</h2><ul class="liste-cases">${reparti.a_verifier.map(ligneLi).join("")}</ul></section>` : ""}
     ${(reparti.passages || []).map((x) => `<section class="courses-bloc"><h2>${esc(x.libelle)}</h2>${x.sections.map((s) => `<h3>${esc(s.titre)}</h3>
-      <ul class="liste-cases">${s.articles.map((a) => `<li>${caseA(a.id, ligneCourse(a))}</li>`).join("")}</ul>`).join("")}</section>`).join("")}
+      <ul class="liste-cases">${s.articles.map(ligneLi).join("")}</ul>`).join("")}</section>`).join("")}
     ${c.deja_maison?.length ? `<section class="courses-bloc"><h2>Déjà à la maison : ne pas racheter</h2><div class="table-defile"><table>
       <thead><tr><th>Produit</th><th>Où</th><th>Pour</th></tr></thead><tbody>${c.deja_maison.map((d) =>
         `<tr><td>${esc(d.produit)}</td><td>${esc(d.ou)}</td><td>${nomsPlats(d.pour)}</td></tr>`).join("")}</tbody></table></div></section>` : ""}
-    ${reparti.deja_cochees?.length ? `<section class="courses-bloc courses-cochees"><h2>Déjà cochées (${reparti.deja_cochees.length})</h2><ul class="liste-cases">${reparti.deja_cochees.map((a) =>
-      `<li>${caseA(a.id, ligneCourse(a))}</li>`).join("")}</ul></section>` : ""}`;
+    ${reparti.deja_cochees?.length ? `<section class="courses-bloc courses-cochees"><h2>Déjà cochées (${reparti.deja_cochees.length})</h2><ul class="liste-cases">${reparti.deja_cochees.map(ligneLi).join("")}</ul></section>` : ""}`;
 }
 
 // ---------- Vue : choisir la période à venir ----------
@@ -1481,6 +1514,24 @@ document.addEventListener("click", (ev) => {
     rafraichir();
     $(".tete-page h1")?.focus();
   }
+  else if (action === "drive-demander") gesteDrive(el.dataset.cle, "demander");
+  else if (action === "drive-detail") {
+    etat.driveOuvert = etat.driveOuvert === el.dataset.cle ? null : el.dataset.cle;
+    rafraichirCourses();
+  } else if (action === "drive-choisir") {
+    const { cle, produit } = el.dataset;
+    etat.driveOuvert = null;
+    gesteDrive(cle, "choisir", { produit, nombre: Number($(`[data-f="nombre-${CSS.escape(cle)}"]`)?.value || 1) });
+  } else if (action === "drive-annuler") {
+    etat.driveOuvert = null;
+    gesteDrive(el.dataset.cle, "annuler", null, el.dataset.dit);
+  } else if (action === "drive-manuel") {
+    etat.driveOuvert = null;
+    gesteDrive(el.dataset.cle, "manuel");
+  } else if (action === "drive-redemander") {
+    etat.driveOuvert = null;
+    gesteDrive(el.dataset.cle, "demander");
+  } else if (action === "liste-retirer") agirDrive(`/api/liste/${encodeURIComponent(el.dataset.id)}`, "PUT", { retire: true }, "Retiré de la liste");
   else if (action === "avis") ouvrirAvis(repas);
   else if (action === "fermer-avis") fermerAvis();
   else if (action === "retirer-avis") retirerAvis();
@@ -1496,7 +1547,9 @@ for (const type of ["input", "change"])
 
 document.addEventListener("change", (ev) => {
   const el = ev.target;
-  if (el.dataset.action === "cocher") cocher(el.dataset.id, el.checked); else if (el.dataset.action === "commentaire") enregistrerRepas(el.dataset.repas, { commentaire: el.value });
+  if (el.dataset.action === "cocher") cocher(el.dataset.id, el.checked);
+  else if (el.dataset.action === "liste-cocher") agirDrive(`/api/liste/${encodeURIComponent(el.dataset.id)}`, "PUT", { coche: el.checked });
+  else if (el.dataset.action === "commentaire") enregistrerRepas(el.dataset.repas, { commentaire: el.value });
   else if (el.dataset.action === "commentaire-general") enregistrerPeriode({ commentaire_general: el.value });
 });
 
@@ -1505,6 +1558,26 @@ document.addEventListener("submit", async (ev) => {
   if (f.id === "form-avis") {
     ev.preventDefault();
     if (f.verdict.value) enregistrerAvis(f);
+    return;
+  }
+  if (f.dataset.action === "liste-ajouter") {
+    ev.preventDefault();
+    if (!f.libelle.value.trim()) return f.libelle.focus();
+    const corps = { libelle: f.libelle.value, quantite: f.quantite.value };
+    if (await agirDrive("/api/liste", "POST", corps)) {
+      etat.brouillons = {};
+      if (etat.drive.deja) toast("Déjà dans la liste");
+      rafraichirCourses();
+      $("#liste-libelle")?.focus();
+    }
+    return;
+  }
+  if (f.dataset.action === "drive-rechercher") {
+    ev.preventDefault();
+    if (!f.mots.value.trim()) return f.mots.focus();
+    const { cle } = f.dataset;
+    etat.driveOuvert = null;
+    if (await gesteDrive(cle, "rechercher", { mots: f.mots.value })) delete etat.brouillons[`mots-${cle}`];
     return;
   }
   if (f.dataset.action !== "nommer-appareil") return;
@@ -1564,6 +1637,33 @@ setInterval(async () => {
     /* réseau coupé : on réessaiera */
   }
 }, 10000);
+
+// Saisies de la page Courses : gardées si la page se réaffiche entre-temps.
+for (const type of ["input", "change"])
+  document.addEventListener(type, (ev) => {
+    if (ev.target.dataset.brouillon) etat.brouillons[ev.target.dataset.brouillon] = ev.target.value;
+  });
+
+// Liste libre et Drive : suivi rapproché tant que le robot travaille, tranquille sinon.
+(async function suivreDrive() {
+  if (etat.route === "courses" && !document.hidden && etat.drive) {
+    try {
+      const neuf = await api("/api/drive");
+      if (JSON.stringify(neuf) !== JSON.stringify(etat.drive)) {
+        etat.drive = neuf;
+        // Pendant une saisie, la page attend : elle se mettra à jour au passage suivant.
+        if (!document.activeElement?.matches("#vue input[type=text], #vue select")) rafraichirCourses();
+        else etat.driveEnRetard = true;
+      } else if (etat.driveEnRetard && !document.activeElement?.matches("#vue input[type=text], #vue select")) {
+        etat.driveEnRetard = false;
+        rafraichirCourses();
+      }
+    } catch {
+      /* réseau coupé : on réessaiera */
+    }
+  }
+  setTimeout(suivreDrive, enMouvement(etat.drive) ? 4000 : 10000);
+})();
 
 // Les choix des autres membres de la famille apparaissent sans recharger.
 setInterval(async () => {

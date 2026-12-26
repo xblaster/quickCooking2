@@ -34,6 +34,8 @@ spec:
           ports:
             - name: http
               containerPort: 80
+            - name: machine
+              containerPort: 8081
           env:
             - name: NODE_ENV
               value: production
@@ -50,6 +52,7 @@ spec:
               value: https://quick-cooking.lo2k.net
           # Secret (créé à la main, voir docs/deploiement.md §6) :
           #   IMPORT_TOKEN  — jeton d'administration : dépôt de l'export, lectures de batch cooking, autorisation des appareils
+          #   ROBOT_TOKEN   — robot du Drive (NAS pac), port 8081, /api/robot/ ; API_TOKEN — api.lo2k.net, port 8081, /api/muse/
           envFrom:
             - secretRef:
                 name: quick-cooking-secrets

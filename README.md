@@ -61,6 +61,8 @@ python outils/construire_exemple.py
 | `server.mjs` | serveur HTTP (statique + API), sans dépendance |
 | `lib/contrat.mjs` | validation de l'export, normalisation et validation des choix |
 | `lib/stockage.mjs` | fichiers de `DATA_DIR`, écritures atomiques, file d'attente par période |
+| `lib/liste.mjs`, `lib/drive.mjs`, `lib/courses.mjs` | liste libre, file d'attente du Drive, gestes communs au site et aux assistants |
+| `lib/machine.mjs` | port machine : robot du Drive et passerelle `api.lo2k.net` |
 | `public/` | page unique : `js/app.js` (vues), `js/regles.js` (contrôles), `js/recherche.js`, `js/markdown.js`, `js/avis.js` (verdicts et étiquettes) |
 | `exemple/export.json` | données d'exemple : 196 fiches réelles, période S40-S41, période à venir fictive |
 | `outils/construire_exemple.py` | implémentation de référence de l'export, à reprendre côté « batch cooking » |
@@ -77,6 +79,9 @@ Tout est stocké en JSON dans `DATA_DIR`, monté sur le PVC `quick-cooking-data`
 | `appareils.json` | appareils connus : empreinte de la clé, nom, navigateur, statut, dates |
 | `passkeys.json` | **plus utilisé** (ancien registre des passkeys locales, remplacé par `auth.lo2k.net`) ; à supprimer après la période de retour arrière |
 | `avis/<periode>.json` | avis de la famille sur les plats de la période courante |
+| `liste.json` | liste de courses libre (« En plus du menu »), hors période ; un retrait reste restaurable |
+| `drive.json` | demandes au Drive et leur état, produits retenus par libellé, dernier état du robot |
+| `signalements.json` | stocks signalés (fini, entamé…), à reprendre par « batch cooking » |
 
 Écritures atomiques et en file d'attente par fichier ; un seul pod (`replicas: 1`, `Recreate`).
 
@@ -132,6 +137,29 @@ d'identité** (un client pourrait les forger). Les lectures de batch cooking y v
 `GET /api/avis`, désormais réservés au site). L'écriture d'un repas y est aussi : `PUT /api/export/choix/<période>/repas/<repasId>`
 (jeton seul, même validation que le site, `{ "ref": null }` vide la case ; l'entrée porte `via: "batch-cooking"`). Voir
 [`docs/donnees-entree-batch-cooking.md`](docs/donnees-entree-batch-cooking.md).
+
+### Courses et Drive
+
+Chaque ligne de la page Courses porte un bouton « Drive » dont le libellé est l'état de la demande : En file, Recherche…,
+Choisir, Ajout…, Au panier, Pas trouvé, À vérifier. Le **robot du NAS** (`hosts/pac/leclerc` de `lo2k_infrastructure`) vient chercher
+le travail, un article à la fois ; le site ne l'appelle jamais. Règles (`lib/drive.mjs`) :
+
+- premier achat d'un libellé : le robot propose, la famille choisit, le produit est retenu pour les fois suivantes ;
+- un ajout interrompu n'est **jamais rejoué** (« À vérifier ») : il pourrait doubler l'article ;
+- « Retirer du panier » ne concerne que les unités ajoutées par le robot ;
+- robot arrêté, bloqué ou déconnecté : les demandes attendent et la page le dit ;
+- créneau, validation et paiement restent à la famille.
+
+### Port machine (8081)
+
+Ouvert seulement si `ROBOT_TOKEN` ou `API_TOKEN` (24 caractères au moins) est défini. Il ne lit jamais `X-Auth-*`, et `IMPORT_TOKEN` n'y ouvre rien.
+
+| Routes | Jeton | Qui y accède |
+|---|---|---|
+| `POST /api/robot/drive/prendre`, `/rendre` | `ROBOT_TOKEN` | robot du NAS, par l'Ingress machine |
+| `/api/muse/…` (menu, choix, recettes, stocks, courses, liste, drive, signalements) | `API_TOKEN` + `X-Par: J` ou `P` | pod `api` seulement (NetworkPolicy), jamais d'Ingress |
+
+`/api/muse` part chez un tiers : champs choisis un à un, jamais `foyer`, `agenda`, `besoin` ni le motif d'un repas imposé.
 
 ### Tester en local
 

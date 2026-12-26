@@ -7,5 +7,5 @@ COPY lib ./lib
 COPY public ./public
 COPY exemple ./exemple
 RUN mkdir -p /app/data
-EXPOSE 80
+EXPOSE 80 8081
 CMD ["node", "server.mjs"]

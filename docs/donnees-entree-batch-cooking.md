@@ -463,6 +463,23 @@ restent lisibles quand elle a quitté l'export, mais ne sont plus modifiables).
 
 ---
 
+## 5 ter. Relire ce que la famille a ajouté ou signalé
+
+À lire **avant de préparer une nouvelle liste de courses ou un inventaire** (jeton `IMPORT_TOKEN`) :
+
+| Route | Contenu |
+|---|---|
+| `GET /api/export/liste` | `articles` : liste libre « En plus du menu » ; `demandes` : état du Drive par ligne (`ajoute` = au panier) |
+| `GET /api/export/signalements` | `signalements` : `{ id, article, constat, detail, par, le, traite_le }`, `constat` parmi `fini`, `entame`, `ajoute`, `corrige` |
+| `PUT /api/export/signalements/<id>` | `{ "traite": true }` une fois l'inventaire corrigé |
+
+- Un article de la liste libre encore non coché est à acheter : ne le remets pas dans tes `passages`, il y serait en double.
+- Un signalement ne modifie pas `stocks` : c'est toi qui corriges l'inventaire, puis le marques traité. En cas de doute, demande.
+- Le libellé d'un article sert à retrouver le produit du Drive : garde le même d'une semaine à l'autre (« Feta », et non
+  « Feta (100 g) » puis « Fromage feta »). Les précisions entre parenthèses sont ignorées.
+
+---
+
 ## 6. Liste de contrôle avant chaque envoi
 
 - [ ] `format` = `quick-cooking/export`, `version` = 1, `genere_le` à l'heure de l'envoi.
