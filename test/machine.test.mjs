@@ -17,7 +17,7 @@ let serveur;
 
 before(async () => {
   serveur = spawn(process.execPath, ["server.mjs"], { cwd: racine, stdio: "pipe",
-    env: { ...process.env, PORT: String(PORT), PORT_MACHINE: String(PORT + 500), DATA_DIR: dossier, IMPORT_TOKEN: IMPORT, ROBOT_TOKEN: ROBOT, API_TOKEN: API } });
+    env: { ...process.env, PORT: String(PORT), PORT_MACHINE: String(PORT + 500), DATA_DIR: dossier, IMPORT_TOKEN: IMPORT, ROBOT_TOKEN: ROBOT, API_TOKEN: API, PRENOMS_MASQUES: "Grégoire" } });
   for (let i = 0; i < 50; i++) {
     try { if ((await fetch(`${site}/healthz`)).ok && (await fetch(`${port}/healthz`)).ok) return; } catch {}
     await new Promise((r) => setTimeout(r, 100));
@@ -105,4 +105,10 @@ test("écritures de l'assistant : repas, case de courses, signalement repris par
   assert.equal((await muse("GET", "signalements")).c.signalements.length, 0);
   assert.equal((await demander(site, "GET", "/api/export/liste", undefined, admin)).s, 200);
   assert.equal((await demander(site, "GET", "/api/export/signalements", undefined, { "X-Auth-Personne": "J" })).s, 401);
+});
+
+test("prénoms masqués : accents et casse indifférents, aucun texte libre sans réglage", async () => {
+  const { sansEnfant } = await import("../lib/machine.mjs");
+  assert.equal(sansEnfant("Sans piment pour ZOÉ, zoe goûte. Zoéline non.", ["zoe"]), "Sans piment pour Z, Z goûte. Zoéline non.");
+  assert.equal(sansEnfant("Note quelconque", []), null);
 });
