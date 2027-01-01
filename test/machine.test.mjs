@@ -112,3 +112,38 @@ test("prénoms masqués : accents et casse indifférents, aucun texte libre sans
   assert.equal(sansEnfant("Sans piment pour ZOÉ, zoe goûte. Zoéline non.", ["zoe"]), "Sans piment pour Z, Z goûte. Zoéline non.");
   assert.equal(sansEnfant("Note quelconque", []), null);
 });
+
+test("avis sur les menus via /api/muse : lecture, écriture, masquage prénom, retrait", async () => {
+  const p = exemple.periode_courante;
+  const r = p.repas.find((x) => x.plat?.ref || x.plat?.nom);
+  assert.ok(r, "un repas avec plat doit exister dans l'exemple");
+  // Mauvais verdict refusé
+  assert.equal((await muse("PUT", `avis/${r.id}`, { verdict: "inconnu" })).s, 400);
+  // Mauvais repas refusé
+  assert.equal((await muse("PUT", "avis/repas-inexistant", { verdict: "bien" })).s, 404);
+  // Écriture valide par J (personne issue de X-Par, commentaire masqué)
+  const putJ = await muse("PUT", `avis/${r.id}`, { verdict: "coup_de_coeur", etiquettes: ["recette_modifiee"], commentaire: "Grégoire a adoré !" });
+  assert.equal(putJ.s, 200);
+  assert.equal(putJ.c.repas[r.id].avis.J.verdict, "coup_de_coeur");
+  assert.equal(putJ.c.repas[r.id].avis.J.via, "muse");
+  assert.equal(putJ.c.repas[r.id].avis.J.commentaire, "G a adoré !");
+  // Écriture par P sur le même repas : n'écrase pas J
+  const putP = await muse("PUT", `avis/${r.id}`, { verdict: "bof", etiquettes: ["fade"] }, { "X-Par": "P" });
+  assert.equal(putP.s, 200);
+  assert.equal(putP.c.repas[r.id].avis.J.verdict, "coup_de_coeur");
+  assert.equal(putP.c.repas[r.id].avis.P.verdict, "bof");
+  // Lecture courante et lecture par période
+  const get = await muse("GET", `avis?periode=${encodeURIComponent(p.id)}`);
+  assert.equal(get.s, 200);
+  assert.equal(get.c.verdicts.pas_realise, "Pas réalisé");
+  assert.equal(get.c.repas[r.id].avis.J.commentaire, "G a adoré !");
+  // Retrait par P : retire uniquement P, garde J
+  const delP = await muse("POST", `avis/${r.id}/retirer`, {}, { "X-Par": "P" });
+  assert.equal(delP.s, 200);
+  assert.equal(delP.c.repas[r.id].avis.P, undefined);
+  assert.equal(delP.c.repas[r.id].avis.J.verdict, "coup_de_coeur");
+  // Retrait par J : supprime l'entrée vide
+  const delJ = await muse("POST", `avis/${r.id}/retirer`, {});
+  assert.equal(delJ.s, 200);
+  assert.equal(delJ.c.repas[r.id], undefined);
+});
